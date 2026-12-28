@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/PagerDuty/go-pagerduty"
-	log "github.com/sirupsen/logrus"
 	"github.com/mitchellh/cli"
+	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v2"
 )
 
@@ -61,19 +64,37 @@ func (c *UserList) Run(args []string) int {
 		TeamIDs:  teamIDs,
 		Includes: includes,
 	}
-	if resp, err := client.ListUsers(opts); err != nil {
+	if err := writeUsers(os.Stdout, client, opts); err != nil {
 		log.Error(err)
 		return -1
-	} else {
-		for i, p := range resp.Users {
-			fmt.Println("Entry: ", i)
-			data, err := yaml.Marshal(p)
-			if err != nil {
-				log.Error(err)
-				return -1
-			}
-			fmt.Println(string(data))
-		}
 	}
 	return 0
+}
+
+func writeUsers(w io.Writer, client *pagerduty.Client, opts pagerduty.ListUsersOptions) error {
+	entry := 0
+	for {
+		resp, err := client.ListUsersWithContext(context.Background(), opts)
+		if err != nil {
+			return err
+		}
+		for _, user := range resp.Users {
+			data, err := yaml.Marshal(user)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "Entry:  %d\n%s\n", entry, data); err != nil {
+				return err
+			}
+			entry++
+		}
+		if !resp.More {
+			return nil
+		}
+		next := resp.Offset + resp.Limit
+		if next <= opts.Offset {
+			return fmt.Errorf("user list pagination did not advance past offset %d", opts.Offset)
+		}
+		opts.Offset = next
+	}
 }
